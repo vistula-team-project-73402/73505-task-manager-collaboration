@@ -1,35 +1,51 @@
 
-// ======================================
-// TASK MANAGER - SUPABASE CONNECTION
-// ======================================
-
 let SUPABASE_URL = "";
 let SUPABASE_KEY = "";
-let TABLE_NAME = "tasks";
-
 let editingTaskId = null;
+let allTasks = [];
+let categories = [];
 
-// HTML elements
 const taskForm = document.getElementById("task-form");
 const taskTitle = document.getElementById("task-title");
 const taskDescription = document.getElementById("task-description");
+const taskCategory = document.getElementById("task-category");
 const taskList = document.getElementById("task-list");
 const taskSubmit = document.getElementById("task-submit");
 const statusMessage = document.getElementById("status-message");
 const formHeading = document.getElementById("form-heading");
-
-// ======================================
-// DISPLAY STATUS MESSAGES
-// ======================================
+const categoryFilter = document.getElementById("category-filter");
+const statusFilter = document.getElementById("status-filter");
+const addCategoryButton = document.getElementById("add-category");
 
 function showMessage(message, isError = false) {
     statusMessage.textContent = message;
     statusMessage.style.color = isError ? "#d93636" : "#16834e";
 }
 
-// ======================================
-// INITIALIZE APPLICATION
-// ======================================
+async function apiRequest(endpoint, options = {}) {
+    const response = await fetch(
+        `${SUPABASE_URL}/rest/v1/${endpoint}`,
+        {
+            ...options,
+            headers: {
+                apikey: SUPABASE_KEY,
+                Authorization: `Bearer ${SUPABASE_KEY}`,
+                "Content-Type": "application/json",
+                ...options.headers
+            }
+        }
+    );
+
+    if (!response.ok) {
+        const error = await response.text();
+        throw new Error(error || "Supabase request failed");
+    }
+
+    if (response.status === 204) return null;
+
+    const text = await response.text();
+    return text ? JSON.parse(text) : null;
+}
 
 async function initializeApp() {
     try {
@@ -43,12 +59,12 @@ async function initializeApp() {
 
         SUPABASE_URL = config.supabaseUrl.replace(/\/+$/, "");
         SUPABASE_KEY = config.supabasePublishableKey;
-        TABLE_NAME = config.tableName;
 
-        if (!SUPABASE_URL || !SUPABASE_KEY || TABLE_NAME !== "tasks") {
+        if (!SUPABASE_URL || !SUPABASE_KEY) {
             throw new Error("Invalid Supabase configuration");
         }
 
+        await loadCategories();
         await loadTasks();
 
     } catch (error) {
@@ -57,56 +73,46 @@ async function initializeApp() {
     }
 }
 
-// ======================================
-// SUPABASE API REQUEST
-// ======================================
+async function loadCategories() {
+    categories = await apiRequest("categories?select=*&order=id.asc");
 
-async function apiRequest(endpoint, options = {}) {
-    const response = await fetch(
-        `${SUPABASE_URL}/rest/v1/${endpoint}`,
-        {
-            ...options,
-            headers: {
-                "apikey": SUPABASE_KEY,
-                "Authorization": `Bearer ${SUPABASE_KEY}`,
-                "Content-Type": "application/json",
-                ...options.headers
-            }
-        }
-    );
+    taskCategory.replaceChildren();
+    categoryFilter.replaceChildren();
 
-    if (!response.ok) {
-        const error = await response.text();
-        throw new Error(error || "Supabase API request failed");
-    }
+    const taskPlaceholder = document.createElement("option");
+    taskPlaceholder.value = "";
+    taskPlaceholder.textContent = "Select a category";
+    taskPlaceholder.disabled = true;
+    taskPlaceholder.selected = true;
+    taskCategory.appendChild(taskPlaceholder);
 
-    if (response.status === 204) {
-        return null;
-    }
+    const filterAll = document.createElement("option");
+    filterAll.value = "all";
+    filterAll.textContent = "All categories";
+    categoryFilter.appendChild(filterAll);
 
-    const text = await response.text();
-    return text ? JSON.parse(text) : null;
+    categories.forEach(category => {
+        const option = document.createElement("option");
+        option.value = category.id;
+        option.textContent = category.name;
+        taskCategory.appendChild(option);
+
+        const filterOption = document.createElement("option");
+        filterOption.value = category.id;
+        filterOption.textContent = category.name;
+        categoryFilter.appendChild(filterOption);
+    });
 }
-
-// ======================================
-// GET - LOAD ALL TASKS
-// ======================================
 
 async function loadTasks() {
     try {
         showMessage("Loading tasks...");
 
-        const tasks = await apiRequest(
-            `${TABLE_NAME}?select=*&order=id.desc`
+        allTasks = await apiRequest(
+            "tasks?select=*,categories(name)&order=id.desc"
         );
 
-        displayTasks(tasks);
-
-        showMessage(
-            tasks.length === 0
-                ? "No tasks yet. Add your first task!"
-                : `${tasks.length} task(s) loaded successfully.`
-        );
+        applyFilters();
 
     } catch (error) {
         console.error(error);
@@ -114,12 +120,36 @@ async function loadTasks() {
     }
 }
 
-// ======================================
-// DISPLAY TASKS ON THE PAGE
-// ======================================
+function applyFilters() {
+    let filteredTasks = [...allTasks];
+
+    const selectedCategory = categoryFilter.value;
+    const selectedStatus = statusFilter.value;
+
+    if (selectedCategory && selectedCategory !== "all") {
+        filteredTasks = filteredTasks.filter(
+            task => String(task.category_id) === selectedCategory
+        );
+    }
+
+    if (selectedStatus === "completed") {
+        filteredTasks = filteredTasks.filter(task => task.completed);
+    } else if (selectedStatus === "incomplete") {
+        filteredTasks = filteredTasks.filter(task => !task.completed);
+    }
+
+    displayTasks(filteredTasks);
+
+    showMessage(`${filteredTasks.length} task(s) displayed.`);
+}
 
 function displayTasks(tasks) {
     taskList.replaceChildren();
+
+    if (tasks.length === 0) {
+        taskList.textContent = "No tasks found.";
+        return;
+    }
 
     tasks.forEach(task => {
         const item = document.createElement("article");
@@ -133,6 +163,11 @@ function displayTasks(tasks) {
         const description = document.createElement("p");
         description.className = "task-description";
         description.textContent = task.description || "No description";
+
+        const category = document.createElement("p");
+        category.className = "task-category";
+        category.textContent = "Category: " +
+            (task.categories?.name || "Unknown");
 
         const status = document.createElement("span");
         status.className = "task-status";
@@ -159,62 +194,47 @@ function displayTasks(tasks) {
             : "Mark Complete";
 
         actions.append(editButton, deleteButton, toggleButton);
-
-        item.append(title, description, status, actions);
+        item.append(title, description, category, status, actions);
         taskList.appendChild(item);
     });
 }
-
-// ======================================
-// POST - ADD A NEW TASK
-// ======================================
 
 taskForm.addEventListener("submit", async function(event) {
     event.preventDefault();
 
     const title = taskTitle.value.trim();
     const description = taskDescription.value.trim();
+    const categoryId = taskCategory.value;
 
-    if (!title) {
-        showMessage("Please enter a task title.", true);
+    if (!title || !categoryId) {
+        showMessage("Please enter a title and select a category.", true);
         return;
     }
 
     try {
         taskSubmit.disabled = true;
 
-        if (editingTaskId !== null) {
-            // PATCH - UPDATE EXISTING TASK
+        const taskData = {
+            title,
+            description,
+            category_id: Number(categoryId)
+        };
 
-            await apiRequest(
-                `${TABLE_NAME}?id=eq.${encodeURIComponent(editingTaskId)}`,
-                {
-                    method: "PATCH",
-                    headers: {
-                        "Prefer": "return=representation"
-                    },
-                    body: JSON.stringify({
-                        title: title,
-                        description: description
-                    })
-                }
-            );
+        if (editingTaskId !== null) {
+            await apiRequest(`tasks?id=eq.${editingTaskId}`, {
+                method: "PATCH",
+                headers: { Prefer: "return=representation" },
+                body: JSON.stringify(taskData)
+            });
 
             showMessage("Task updated successfully!");
-
         } else {
-            // POST - CREATE NEW TASK
+            taskData.completed = false;
 
-            await apiRequest(TABLE_NAME, {
+            await apiRequest("tasks", {
                 method: "POST",
-                headers: {
-                    "Prefer": "return=representation"
-                },
-                body: JSON.stringify({
-                    title: title,
-                    description: description,
-                    completed: false
-                })
+                headers: { Prefer: "return=representation" },
+                body: JSON.stringify(taskData)
             });
 
             showMessage("Task added successfully!");
@@ -226,61 +246,47 @@ taskForm.addEventListener("submit", async function(event) {
     } catch (error) {
         console.error(error);
         showMessage("Could not save task: " + error.message, true);
-
     } finally {
         taskSubmit.disabled = false;
     }
 });
 
-// ======================================
-// EDIT - LOAD TASK INTO FORM
-// ======================================
-
 function editTask(taskItem) {
-    editingTaskId = taskItem.dataset.id;
+    const task = allTasks.find(
+        item => String(item.id) === taskItem.dataset.id
+    );
 
-    taskTitle.value =
-        taskItem.querySelector(".task-title").textContent;
+    if (!task) return;
 
-    const description =
-        taskItem.querySelector(".task-description").textContent;
-
-    taskDescription.value =
-        description === "No description" ? "" : description;
+    editingTaskId = task.id;
+    taskTitle.value = task.title;
+    taskDescription.value = task.description || "";
+    taskCategory.value = String(task.category_id);
 
     formHeading.textContent = "Edit Task";
     taskSubmit.textContent = "Save Changes";
 
+    showMessage("Editing task #" + task.id);
     taskTitle.focus();
-    showMessage("Editing task #" + editingTaskId);
 }
 
-// ======================================
-// PATCH - COMPLETE / INCOMPLETE
-// ======================================
-
 async function toggleTask(taskItem) {
-    const taskId = taskItem.dataset.id;
+    const task = allTasks.find(
+        item => String(item.id) === taskItem.dataset.id
+    );
 
-    const currentlyCompleted =
-        taskItem.classList.contains("completed");
+    if (!task) return;
 
     try {
-        await apiRequest(
-            `${TABLE_NAME}?id=eq.${encodeURIComponent(taskId)}`,
-            {
-                method: "PATCH",
-                headers: {
-                    "Prefer": "return=representation"
-                },
-                body: JSON.stringify({
-                    completed: !currentlyCompleted
-                })
-            }
-        );
+        await apiRequest(`tasks?id=eq.${task.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+                completed: !task.completed
+            })
+        });
 
-        showMessage("Task status updated!");
         await loadTasks();
+        showMessage("Task status updated!");
 
     } catch (error) {
         console.error(error);
@@ -288,31 +294,18 @@ async function toggleTask(taskItem) {
     }
 }
 
-// ======================================
-// DELETE - REMOVE TASK
-// ======================================
-
 async function deleteTask(taskItem) {
-    const taskId = taskItem.dataset.id;
+    const confirmed = confirm("Are you sure you want to delete this task?");
 
-    const confirmed = confirm(
-        "Are you sure you want to delete this task?"
-    );
-
-    if (!confirmed) {
-        return;
-    }
+    if (!confirmed) return;
 
     try {
-        await apiRequest(
-            `${TABLE_NAME}?id=eq.${encodeURIComponent(taskId)}`,
-            {
-                method: "DELETE"
-            }
-        );
+        await apiRequest(`tasks?id=eq.${taskItem.dataset.id}`, {
+            method: "DELETE"
+        });
 
-        showMessage("Task deleted successfully!");
         await loadTasks();
+        showMessage("Task deleted successfully!");
 
     } catch (error) {
         console.error(error);
@@ -320,33 +313,45 @@ async function deleteTask(taskItem) {
     }
 }
 
-// ======================================
-// HANDLE TASK BUTTON CLICKS
-// ======================================
-
 taskList.addEventListener("click", function(event) {
     const button = event.target.closest("button");
-
     if (!button) return;
 
     const taskItem = button.closest(".task-item");
-
     if (!taskItem) return;
 
     if (button.classList.contains("edit-task")) {
         editTask(taskItem);
-
     } else if (button.classList.contains("delete-task")) {
         deleteTask(taskItem);
-
     } else if (button.classList.contains("toggle-task")) {
         toggleTask(taskItem);
     }
 });
 
-// ======================================
-// RESET FORM
-// ======================================
+addCategoryButton.addEventListener("click", async function() {
+    const name = prompt("Enter the new category name:");
+
+    if (!name || !name.trim()) return;
+
+    try {
+        await apiRequest("categories", {
+            method: "POST",
+            headers: { Prefer: "return=representation" },
+            body: JSON.stringify({ name: name.trim() })
+        });
+
+        await loadCategories();
+        showMessage("Category created successfully!");
+
+    } catch (error) {
+        console.error(error);
+        showMessage("Could not create category: " + error.message, true);
+    }
+});
+
+categoryFilter.addEventListener("change", applyFilters);
+statusFilter.addEventListener("change", applyFilters);
 
 function resetForm() {
     taskForm.reset();
@@ -355,9 +360,5 @@ function resetForm() {
     formHeading.textContent = "Add New Task";
     taskSubmit.textContent = "Add Task";
 }
-
-// ======================================
-// START APPLICATION
-// ======================================
 
 initializeApp();
