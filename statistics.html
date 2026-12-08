@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Task Manager Statistics</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            background: #f3f5f9;
+            margin: 0;
+            padding: 30px 15px;
+            color: #263b60;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: auto;
+        }
+
+        header {
+            background: #263f70;
+            color: white;
+            text-align: center;
+            padding: 30px;
+            border-radius: 12px;
+            margin-bottom: 25px;
+        }
+
+        .card {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            box-shadow: 0 3px 12px rgba(0,0,0,0.06);
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 18px;
+        }
+
+        .stat {
+            background: #f3f5f9;
+            padding: 22px;
+            border-radius: 10px;
+            text-align: center;
+        }
+
+        .stat h3 {
+            margin: 0 0 12px;
+            font-size: 16px;
+        }
+
+        .number {
+            font-size: 32px;
+            font-weight: bold;
+            color: #315b9d;
+        }
+
+        button {
+            background: #315b9d;
+            color: white;
+            border: none;
+            padding: 12px 22px;
+            border-radius: 7px;
+            cursor: pointer;
+            font-size: 15px;
+        }
+
+        button:hover {
+            background: #244575;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 15px;
+        }
+
+        th, td {
+            padding: 13px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+
+        th {
+            background: #f3f5f9;
+        }
+
+        #message {
+            margin-top: 15px;
+        }
+
+        .back-link {
+            display: inline-block;
+            margin-top: 15px;
+            color: #315b9d;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+
+    <header>
+        <h1>Task Manager Statistics</h1>
+        <p>Project contributor: Student ID 73402</p>
+        <p>Overview of tasks and categories</p>
+    </header>
+
+    <section class="card">
+        <h2>Overall Statistics</h2>
+
+        <div class="stats-grid">
+            <div class="stat">
+                <h3>Total Tasks</h3>
+                <div class="number" id="total">0</div>
+            </div>
+
+            <div class="stat">
+                <h3>Completed</h3>
+                <div class="number" id="completed">0</div>
+            </div>
+
+            <div class="stat">
+                <h3>Incomplete</h3>
+                <div class="number" id="incomplete">0</div>
+            </div>
+
+            <div class="stat">
+                <h3>Completion Rate</h3>
+                <div class="number" id="percentage">0%</div>
+            </div>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>Tasks by Category</h2>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Category</th>
+                    <th>Total Tasks</th>
+                    <th>Completed</th>
+                    <th>Incomplete</th>
+                </tr>
+            </thead>
+            <tbody id="category-stats">
+                <tr>
+                    <td colspan="4">Loading statistics...</td>
+                </tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section class="card">
+        <button id="refresh-button">Refresh Statistics</button>
+        <p id="message" role="status">Loading statistics...</p>
+        <a class="back-link" href="index.html">Back to Task Manager</a>
+    </section>
+
+</div>
+
+<script>
+const message = document.getElementById("message");
+
+async function loadStatistics() {
+    const refreshButton = document.getElementById("refresh-button");
+    refreshButton.disabled = true;
+    message.textContent = "Loading statistics...";
+
+    try {
+        const configResponse = await fetch("./config.json");
+
+        if (!configResponse.ok) {
+            throw new Error("Could not load config.json");
+        }
+
+        const config = await configResponse.json();
+
+        const url = config.supabaseUrl.replace(/\/$/, "");
+        const key = config.supabasePublishableKey;
+
+        const response = await fetch(
+            url + "/rest/v1/tasks?select=id,completed,category_id,categories(name)",
+            {
+                headers: {
+                    "apikey": key,
+                    "Authorization": "Bearer " + key
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error("Could not retrieve tasks from Supabase");
+        }
+
+        const tasks = await response.json();
+
+        const total = tasks.length;
+        const completed = tasks.filter(task => task.completed).length;
+        const incomplete = total - completed;
+        const percentage = total === 0
+            ? 0
+            : Math.round((completed / total) * 100);
+
+        document.getElementById("total").textContent = total;
+        document.getElementById("completed").textContent = completed;
+        document.getElementById("incomplete").textContent = incomplete;
+        document.getElementById("percentage").textContent = percentage + "%";
+
+        const categories = {};
+
+        tasks.forEach(task => {
+            const categoryName = task.categories?.name || "Uncategorised";
+
+            if (!categories[categoryName]) {
+                categories[categoryName] = {
+                    total: 0,
+                    completed: 0,
+                    incomplete: 0
+                };
+            }
+
+            categories[categoryName].total++;
+
+            if (task.completed) {
+                categories[categoryName].completed++;
+            } else {
+                categories[categoryName].incomplete++;
+            }
+        });
+
+        const tableBody = document.getElementById("category-stats");
+        tableBody.replaceChildren();
+
+        const names = Object.keys(categories).sort();
+
+        if (names.length === 0) {
+            const row = document.createElement("tr");
+            const cell = document.createElement("td");
+            cell.colSpan = 4;
+            cell.textContent = "No tasks found.";
+            row.appendChild(cell);
+            tableBody.appendChild(row);
+        } else {
+            names.forEach(name => {
+                const stats = categories[name];
+                const row = document.createElement("tr");
+
+                [name, stats.total, stats.completed, stats.incomplete]
+                    .forEach(value => {
+                        const cell = document.createElement("td");
+                        cell.textContent = value;
+                        row.appendChild(cell);
+                    });
+
+                tableBody.appendChild(row);
+            });
+        }
+
+        message.textContent = "Statistics updated successfully.";
+
+    } catch (error) {
+        console.error(error);
+        message.textContent = "Error: " + error.message;
+    } finally {
+        refreshButton.disabled = false;
+    }
+}
+
+document.getElementById("refresh-button")
+    .addEventListener("click", loadStatistics);
+
+loadStatistics();
+</script>
+
+</body>
+</html>
